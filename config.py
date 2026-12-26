@@ -22,7 +22,7 @@ WIDGETS = ["clock", "weather", "orion", "goose"]
 
 # Screen sleep: the screen turns off between these times (24-hour clock).
 # Tap it to wake it for SCREEN_WAKE_SECONDS. Use SCREEN_SLEEP = None to never sleep.
-SCREEN_SLEEP = ("21:00", "07:00")
+SCREEN_SLEEP = ("22:30", "07:00")
 SCREEN_WAKE_SECONDS = 60
 
 # Animations: rolling clock digits and an animated sky that matches the weather.
