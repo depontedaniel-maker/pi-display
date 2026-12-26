@@ -3,28 +3,31 @@
 // It wanders, honks, steals forecast cards, pecks the clock, tracks mud and
 // naps. Tap it and it honks and runs off.
 //
-// It visits for about 5 minutes, waddles off, and comes back 45-60 minutes
-// later. Its first visit is about a minute after the display starts, so you
-// see it after each update.
+// It never leaves the screen. After about 5 minutes of trouble it picks a
+// corner and sleeps there for 45-60 minutes, then wakes up and starts again.
+// Tap it while it sleeps and it honks, grumbles, and goes back to sleep.
+// When the display starts it's asleep in a corner, and it wakes up about a
+// minute later, so you see it after each update.
 //
 // On December 25 it wears a Santa hat. On July 18 it plays a surprise three
-// times (first visit, first visit after noon, last visit before the screen
-// sleeps): it drags in a present, leaves, and pops out of the box.
-// Add &present=1 to the address to make every visit the surprise.
+// times (first time it's up, first time after noon, last time before the
+// screen sleeps): it goes off to fetch a present, drags it in, leaves, and pops
+// out of the box. Add &present=1 to the address to see it every time.
 //
 // Turn it on by adding "goose" to WIDGETS in config.py.
 // On your laptop:
-//   http://localhost:5050/?goose=steal   one trick on repeat, goose never leaves
+//   http://localhost:5050/?goose=steal   one trick on repeat, goose never sleeps
 //                                        (wander, honk, steal, peck, mud, nap)
-//   http://localhost:5050/?goose=fast    30-second visits, 20 seconds away
+//   http://localhost:5050/?goose=fast    up for 30 seconds, asleep for 20
 (function () {
   // ---- Tweak the goose here ----
   const SIZE_VMIN = 15;          // how big the goose is
   const WALK_SPEED = 0.16;       // screen-heights per second
   const RUN_SPEED = 0.6;
-  const VISIT_MINUTES = 5;               // how long each visit lasts
-  const AWAY_MINUTES = [45, 60];         // gone for a random time in this range
-  const FIRST_VISIT_AFTER_MINUTES = 1;   // after the display starts or updates
+  const VISIT_MINUTES = 5;               // how long it stays up causing trouble
+  const SLEEP_MINUTES = [45, 60];        // then sleeps for a random time in this range
+  const FIRST_WAKE_AFTER_MINUTES = 1;    // after the display starts or updates
+  const SLEEP_CORNERS = ["bottom-left", "bottom-right", "top-left"];   // Orion is top-right
   const ACTIONS = {              // how often each thing happens (relative)
     wander: 30, idle: 18, honk: 10, steal: 12, peck: 12, mud: 12, nap: 6,
   };
@@ -95,6 +98,7 @@
     .goose-zzz { position: absolute; right: 10%; top: 5%; color: var(--muted, #aaa);
       font: 600 3vmin sans-serif; opacity: 0; }
     .goose.napping .goose-zzz { animation: g-zzz 2.4s ease-in infinite; }
+    .goose.left .goose-zzz { right: auto; left: 10%; }
     @keyframes g-zzz { 0% { opacity: 0; transform: translate(0, 0) scale(0.7); }
                        30% { opacity: 1; } 100% { opacity: 0; transform: translate(3vmin, -6vmin) scale(1.3); } }
 
@@ -132,7 +136,7 @@
   const asleep = () => document.body.classList.contains("asleep");
 
   const forced = new URLSearchParams(location.search).get("goose");
-  const fast = forced === "fast";   // quick visits for testing
+  const fast = forced === "fast";   // short cycles for testing
   const params = new URLSearchParams(location.search);
 
   // Santa hat on December 25 (add &santa=1 to the address to preview it)
@@ -143,16 +147,18 @@
   }
   const MIN = 60000;
   const timing = fast
-    ? { first: 3000, visit: 30000, away: () => 20000 }
-    : { first: FIRST_VISIT_AFTER_MINUTES * MIN,
+    ? { first: 3000, visit: 30000, sleep: () => 20000 }
+    : { first: FIRST_WAKE_AFTER_MINUTES * MIN,
         visit: VISIT_MINUTES * MIN,
-        away: () => rand(AWAY_MINUTES[0], AWAY_MINUTES[1]) * MIN };
+        sleep: () => rand(SLEEP_MINUTES[0], SLEEP_MINUTES[1]) * MIN };
 
   const g = {
     el: null, layer: null,
     x: 0, y: 0,          // top-left of the goose, in px
     gen: 0,              // bumped when a tap interrupts whatever it's doing
     carried: null,       // forecast card being dragged
+    corner: null,        // the corner it's asleep in, or null when it's up
+    scripted: false,     // true during the July 18 surprise (taps are ignored)
   };
 
   const W = () => window.innerWidth;
@@ -352,30 +358,62 @@
     }
   }
 
-  // Waddle in from a random side
-  async function arrive() {
-    const fromLeft = Math.random() < 0.5;
-    g.el.style.display = "";
-    dressForTheDay();
-    g.x = fromLeft ? -gw() : W();
-    g.y = rand(H() * 0.5, H() - gh());
-    g.el.classList.toggle("left", !fromLeft);
-    place();
-    await untilDone((gen) => walkTo(
-      fromLeft ? rand(W() * 0.15, W() * 0.45) : rand(W() * 0.55, W() * 0.85),
-      g.y + gh(), gen, { offscreen: true }));
+  // Where its feet go in each corner. The top one is a little lower so the
+  // z's and the HONK bubble stay on screen.
+  function cornerSpot(corner) {
+    return [
+      corner.endsWith("left") ? gw() / 2 : W() - gw() / 2,
+      corner.startsWith("top") ? gh() + H() * 0.08 : H(),
+    ];
   }
 
-  // Drop anything it's carrying and walk off the nearest side
-  async function leave() {
+  // Lie down and sleep in a corner, facing into the screen
+  function settle(corner) {
+    g.corner = corner;
+    const [fx, fy] = cornerSpot(corner);
+    g.x = fx - gw() / 2;
+    g.y = fy - gh();
+    place();
+    g.el.classList.toggle("left", corner.endsWith("right"));
+    setPose("napping");
+  }
+
+  const randomCorner = () => SLEEP_CORNERS[Math.floor(Math.random() * SLEEP_CORNERS.length)];
+
+  // Drop anything it's carrying, waddle to a corner and go to sleep
+  async function goToBed() {
     dropCard();
-    await untilDone((gen) => {
-      const [fx, fy] = feet();
-      const toLeft = fx < W() / 2;
-      return walkTo(toLeft ? -gw() / 2 - 10 : W() + gw() / 2 + 10, fy, gen, { offscreen: true });
-    });
-    g.el.style.display = "none";   // nothing to draw while it's away
-    setPose();
+    const corner = randomCorner();
+    await untilDone((gen) => walkTo(...cornerSpot(corner), gen));
+    settle(corner);
+  }
+
+  // Stay asleep for a while, and for as long as the screen is asleep
+  async function sleepFor(ms) {
+    const until = Date.now() + ms;
+    while (Date.now() < until || asleep()) {
+      dressForTheDay();   // in case the day changes while it sleeps
+      const left = until - Date.now();
+      await pause(left > 0 ? Math.min(left, 30000) : 30000);
+    }
+  }
+
+  async function wakeUp() {
+    g.corner = null;
+    setPose("looking");
+    await pause(1200);
+  }
+
+  // Tapped while asleep: a grumpy honk, then straight back to sleep
+  let grumbling = false;
+  async function grumble() {
+    if (grumbling) return;
+    grumbling = true;
+    setPose("looking");
+    honkBubble();
+    await pause(2000);
+    if (g.corner) setPose("napping");   // unless it has just got up anyway
+    grumbling = false;
   }
 
   // ---- July 18: the present ----
@@ -409,14 +447,14 @@
   }
 
   // On July 18, which surprise (if any) this visit is: "first", "midday", "last".
-  // awayAfter is how long the goose will be gone after this visit.
+  // sleepAfter is how long the goose will sleep after this visit.
   const surprises = { day: null, visits: 0, done: new Set() };
-  function surpriseFor(now, awayAfter) {
+  function surpriseFor(now, sleepAfter) {
     const day = now.toDateString();
     if (surprises.day !== day) { surprises.day = day; surprises.visits = 0; surprises.done.clear(); }
     const visitNumber = surprises.visits++;
     if (!isPresentDay(now)) return null;
-    const isLast = now.getTime() + timing.visit + awayAfter >= endOfDay(now).getTime();
+    const isLast = now.getTime() + timing.visit + sleepAfter >= endOfDay(now).getTime();
     let slot = null;
     if (visitNumber === 0) slot = "first";
     else if (isLast) slot = "last";
@@ -457,6 +495,13 @@
 
   async function presentSurprise() {
     g.scripted = true;   // taps are ignored during the surprise
+    dressForTheDay();
+
+    // 0. Walk off the nearest side to fetch the present
+    const fromLeft = feet()[0] < W() / 2;   // it comes back the same way
+    await walkTo(fromLeft ? -gw() / 2 - 10 : W() + gw() / 2 + 10, feet()[1], g.gen, { offscreen: true });
+    await pause(2500);
+
     const gift = document.createElement("div");
     gift.className = "gift";
     gift.innerHTML = GIFT_SVG;
@@ -466,9 +511,6 @@
     const placeGift = () => { gift.style.transform = `translate(${bx.toFixed(1)}px, ${by.toFixed(1)}px)`; };
 
     // 1. Drag it in: the gift trails behind the goose
-    const fromLeft = Math.random() < 0.5;
-    g.el.style.display = "";
-    dressForTheDay();
     g.el.classList.toggle("left", !fromLeft);
     const groundY = H() * rand(0.82, 0.92);
     g.x = fromLeft ? -gw() : W();
@@ -538,7 +580,8 @@
   }
 
   async function visit(stayForMs, { surprise = false } = {}) {
-    if (surprise) await presentSurprise(); else await arrive();
+    await wakeUp();
+    if (surprise) await presentSurprise();
     const until = Date.now() + stayForMs;
     while (Date.now() < until) {
       if (asleep()) { await pause(5000); continue; }
@@ -553,20 +596,19 @@
         await pause(1500);
       }
     }
-    await leave();
+    await goToBed();
   }
 
   async function life() {
-    // A trick on repeat (?goose=steal): stay on screen for good
+    // A trick on repeat (?goose=steal): keep going for good
     if (forced && actions[forced]) return visit(Infinity);
 
-    await pause(timing.first);
+    await sleepFor(timing.first);
     for (;;) {
-      const away = timing.away();   // decided now, so we know if this is the last visit
-      const surprise = params.get("present") === "1" || !!surpriseFor(new Date(), away);
+      const nextSleep = timing.sleep();   // decided now, so we know if this is the last visit
+      const surprise = params.get("present") === "1" || !!surpriseFor(new Date(), nextSleep);
       await visit(timing.visit, { surprise });
-      await pause(away);
-      while (asleep()) await pause(60000);   // come back after the screen wakes
+      await sleepFor(nextSleep);
     }
   }
 
@@ -584,9 +626,15 @@
       g.el.className = "goose";
       g.el.innerHTML = `<div class="goose-flip">${GOOSE_SVG}</div>${EXTRAS}`;
       el.appendChild(g.el);
-      g.el.addEventListener("click", (e) => { e.stopPropagation(); if (!g.scripted) flee(); });
+      g.el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (g.scripted) return;
+        if (g.corner) grumble(); else flee();
+      });
+      window.addEventListener("resize", () => { if (g.corner) settle(g.corner); });
 
-      g.el.style.display = "none";   // hidden until its first visit
+      dressForTheDay();
+      settle(randomCorner());   // starts out asleep
       life();
     },
   });
