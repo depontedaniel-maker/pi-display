@@ -90,6 +90,8 @@
       draw(el, "Today", k1, left, now, hour12,
         all.length ? "Nothing else today" : nothing(d.days[k1]));
       draw(tomorrow, "Tomorrow", k2, d.days[k2] || [], now, hour12, nothing(d.days[k2]));
+      // The goose puts its made-up events back after each redraw
+      document.dispatchEvent(new Event("calendar-drawn"));
     },
   });
 })();

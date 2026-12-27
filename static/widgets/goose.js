@@ -1,10 +1,15 @@
 // Goose widget: a goose that lives on the display and causes trouble.
 //
-// It wanders, honks, steals forecast cards, pecks the clock, tracks mud and
-// naps. Tap it and it honks and runs off.
+// It wanders, honks, steals forecast cards and calendar events, adds its own
+// events to the calendar, pecks the clock, tracks mud and naps. Tap it and it
+// honks and runs off.
+//
+// Calendar tricks only change what's on the screen, never the real calendar.
+// Stolen events always come back, and the goose's own events are orange and
+// crooked, never push a real one off the screen, and vanish after a while.
 //
 // It never leaves the screen. After about 5 minutes of trouble it picks a
-// corner and sleeps there for 45-60 minutes, then wakes up and starts again.
+// corner and sleeps there for 20-60 minutes, then wakes up and starts again.
 // Tap it while it sleeps and it honks, grumbles, and goes back to sleep.
 // When the display starts it's asleep in a corner, and it wakes up about a
 // minute later, so you see it after each update.
@@ -17,7 +22,9 @@
 // Turn it on by adding "goose" to WIDGETS in config.py.
 // On your laptop:
 //   http://localhost:5050/?goose=steal   one trick on repeat, goose never sleeps
-//                                        (wander, honk, steal, peck, mud, nap)
+//                                        (wander, honk, steal, heist, scribble, peck, mud,
+//                                        nap). heist steals from the calendar,
+//                                        scribble adds an event to it.
 //   http://localhost:5050/?goose=fast    up for 30 seconds, asleep for 20
 (function () {
   // ---- Tweak the goose here ----
@@ -25,12 +32,32 @@
   const WALK_SPEED = 0.16;       // screen-heights per second
   const RUN_SPEED = 0.6;
   const VISIT_MINUTES = 5;               // how long it stays up causing trouble
-  const SLEEP_MINUTES = [45, 60];        // then sleeps for a random time in this range
+  const SLEEP_MINUTES = [20, 60];        // then sleeps for a random time in this range
   const FIRST_WAKE_AFTER_MINUTES = 1;    // after the display starts or updates
   const SLEEP_CORNERS = ["bottom-left", "bottom-right", "top-left"];   // Orion is top-right
   const ACTIONS = {              // how often each thing happens (relative)
     wander: 30, idle: 18, honk: 10, steal: 12, peck: 12, mud: 12, nap: 6,
+    heist: 12, scribble: 12,     // the calendar tricks
   };
+  const GOOSE_EVENT_MINUTES = 5;         // how long an event it adds stays up
+  const GOOSE_EVENTS = [                 // [when, what]; keep them short so they fit
+    ["Right now", "Get in the pond"],
+    ["Honk o'clock", "Buy seeds"],
+    ["All day", "Be a silly goose"],
+    ["Honk o'clock", "Honk at strangers"],
+    ["Lunchtime", "Steal a sandwich"],
+    ["Before dawn", "Honk practice"],
+    ["Later", "Chase the mailman"],
+    ["ASAP", "Find more bread"],
+    ["After bread", "Nap in a corner"],
+    ["All day", "Do not trust ducks"],
+    ["Later", "Staring contest"],
+    ["Soon", "Hide the car keys"],
+    ["Bath time", "Splash everyone"],
+    ["Top secret", "Goose meeting"],
+    ["Overdue", "Apologize (no)"],
+    ["Someday", "Fly south (maybe)"],
+  ];
 
   // ---- Drawing: an original side-view goose, facing right ----
   const GOOSE_SVG = `
@@ -122,6 +149,15 @@
 
     .clock-time.goose-wobble { animation: g-wobble 0.5s ease-in-out; }
     @keyframes g-wobble { 25% { transform: rotate(-2.5deg); } 75% { transform: rotate(2deg); } }
+    .cal-event.goose-event { border-left: 0.5vmin dashed #ff9a2e; transform: rotate(-2deg);
+      transform-origin: 0 50%; transition: opacity 0.8s; animation: g-scribble 0.4s ease-out; }
+    .goose-event .cal-when, .goose-event .cal-title { color: #ff9a2e; }
+    .goose-event .cal-title { font-style: italic; }
+    @keyframes g-scribble { from { opacity: 0; transform: rotate(-9deg) scale(0.7); } }
+    .goose-taken { visibility: hidden; }
+    .cal-event.goose-swapped { display: none; }
+    .goose-loot { position: absolute; z-index: 2; margin: 0; background: var(--card, #141a26);
+      border-radius: 0.8vmin; box-shadow: 0 0 0 0.8vmin var(--card, #141a26); will-change: transform; }
     .fc-day.goose-stolen { position: relative; z-index: 35; transition: none; }
   `;
 
@@ -157,6 +193,8 @@
     x: 0, y: 0,          // top-left of the goose, in px
     gen: 0,              // bumped when a tap interrupts whatever it's doing
     carried: null,       // forecast card being dragged
+    loot: null,          // what it took from the calendar, until that's back home
+    notes: [],           // events it added to the calendar
     corner: null,        // the corner it's asleep in, or null when it's up
     scripted: false,     // true during the July 18 surprise (taps are ignored)
   };
@@ -247,7 +285,120 @@
     setTimeout(() => p.remove(), 25000);
   }
 
+  // ---- Calendar tricks ----
+  // The two days. A day with no heading is showing an error, so leave it alone.
+  const calendarDays = () => ["widget-calendar", "calendar-tomorrow"]
+    .map((id) => document.getElementById(id))
+    .filter((day) => day && day.querySelector(".cal-heading"));
+
+  const shuffled = (list) => list.map((v) => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map((p) => p[1]);
+
+  // Works through all the events before repeating any
+  let ideas = [];
+  function nextIdea() {
+    if (!ideas.length) ideas = shuffled(GOOSE_EVENTS);
+    return ideas.pop();
+  }
+
+  function gooseEvent([when, what], oneLine = false) {
+    const el = document.createElement("div");
+    el.className = "cal-event goose-event";
+    for (const [name, text] of [["cal-when", when], ["cal-title", what]]) {
+      if (oneLine && name === "cal-when") continue;
+      const line = document.createElement("div");
+      line.className = name;
+      line.textContent = text;
+      el.append(line);
+    }
+    return el;
+  }
+
+  // Add an event at the end of a day. False if there's no room: real events win.
+  function addNote(day, el) {
+    let list = day.querySelector(".cal-list");
+    const madeList = !list;
+    if (madeList) {   // nothing planned that day
+      list = document.createElement("div");
+      list.className = "cal-list";
+      day.append(list);
+    }
+    const last = list.lastElementChild;
+    list.append(el);
+    // offsetTop and offsetHeight ignore the tilt
+    const bottom = el.offsetTop - list.firstElementChild.offsetTop + el.offsetHeight;
+    if (!(last && last.classList.contains("cal-more")) && bottom <= list.clientHeight + 1) return true;
+    el.remove();
+    if (madeList) list.remove();
+    return false;
+  }
+
+  function removeNote(note) {
+    g.notes = g.notes.filter((n) => n !== note);
+    note.el.style.opacity = "0";
+    setTimeout(() => note.el.remove(), 800);
+  }
+
+  // Hide the real thing while the goose has it. A stolen event gets one of the
+  // goose's events in its place, the same height so nothing else moves.
+  function hideOriginal(loot) {
+    if (loot.wholeDay) return loot.day.classList.add("goose-taken");
+    const original = [...loot.day.querySelectorAll(".cal-event:not(.goose-event), .cal-empty")]
+      .find((el) => el.textContent === loot.text);
+    if (!original) return;   // it finished or was cancelled in the meantime
+    original.classList.add(loot.swap ? "goose-swapped" : "goose-taken");
+    if (loot.swap) original.before(loot.swap);
+  }
+
+  function showOriginal(loot) {
+    loot.day.classList.remove("goose-taken");
+    loot.day.querySelectorAll(".goose-taken, .goose-swapped")
+      .forEach((el) => el.classList.remove("goose-taken", "goose-swapped"));
+    if (loot.swap) loot.swap.remove();
+  }
+
+  // The calendar redraws every minute, which wipes out the goose's work
+  document.addEventListener("calendar-drawn", () => {
+    if (g.loot) hideOriginal(g.loot);
+    for (const note of [...g.notes]) {
+      note.el.style.animation = "none";   // it was already there, so no pop
+      if (!addNote(note.day, note.el)) g.notes = g.notes.filter((n) => n !== note);
+    }
+  });
+
+  // Take a copy to drag around: the real one can't leave its list, and it gets
+  // replaced when the calendar redraws
+  function grab(day, target) {
+    const wholeDay = target === day;
+    const r = target.getBoundingClientRect();
+    const copy = target.cloneNode(true);
+    copy.removeAttribute("id");
+    copy.classList.add("goose-loot");
+    copy.style.left = `${r.left}px`;
+    copy.style.top = `${r.top}px`;
+    copy.style.width = `${r.width}px`;
+    copy.style.height = `${r.height}px`;
+    g.layer.insertBefore(copy, g.el);
+    const swap = target.classList.contains("cal-event")
+      ? gooseEvent(nextIdea(), !target.querySelector(".cal-when")) : null;
+    g.loot = { day, wholeDay, copy, swap, rect: r, text: target.textContent, dropped: false };
+    hideOriginal(g.loot);
+    return g.loot;
+  }
+
+  function dropLoot() {
+    const loot = g.loot;
+    if (!loot || loot.dropped) return;
+    loot.dropped = true;
+    // Long enough to read what it left behind, then the real one slides home
+    setTimeout(() => {
+      loot.copy.style.transition = "transform 0.9s cubic-bezier(0.3, 1.3, 0.5, 1)";
+      loot.copy.style.transform = "";
+      setTimeout(() => { showOriginal(loot); loot.copy.remove(); g.loot = null; }, 1000);
+    }, 6000);
+  }
+
   function dropCard() {
+    dropLoot();
     const card = g.carried;
     if (!card) return;
     g.carried = null;
@@ -300,6 +451,70 @@
         },
       });
       dropCard();
+      honkBubble();
+      await wait(1500, gen);
+    },
+
+    // Drag an event, or sometimes the whole day, off the calendar
+    async heist(gen) {
+      const days = calendarDays();
+      if (!days.length || g.loot) return actions.wander(gen);
+      const day = days[Math.floor(Math.random() * days.length)];
+      const choose = () => {
+        const items = [...day.querySelectorAll(".cal-event:not(.goose-event), .cal-empty")];
+        return items[Math.floor(Math.random() * items.length)] || day;
+      };
+      let target = Math.random() < 0.25 ? day : choose();
+      const spot = target.getBoundingClientRect();
+      await walkTo(spot.left + spot.width / 2, spot.bottom + gh() * 0.1, gen);
+      setPose("pecking"); await wait(350, gen);
+      if (!target.isConnected) target = choose();   // redrawn on the way over
+      const { copy, rect } = grab(day, target);
+      const [sx, sy] = feet();
+      await walkTo(rand(gw(), W() - gw()), rand(H() * 0.45, H()), gen, {
+        onStep: () => {
+          const [fx, fy] = feet();
+          // Keep all of it on the screen
+          const dx = Math.max(-rect.left, Math.min(W() - rect.right, fx - sx));
+          const dy = Math.max(-rect.top, Math.min(H() - rect.bottom, fy - sy));
+          const tilt = Math.max(-6, Math.min(6, dx * 0.02));
+          copy.style.transform = `translate(${dx}px, ${dy}px) rotate(${tilt}deg)`;
+        },
+      });
+      dropCard();
+      honkBubble();
+      await wait(1500, gen);
+    },
+
+    // Add one of its own events to the calendar
+    async scribble(gen) {
+      const idea = nextIdea();
+      // Find a day with room, up to two each
+      const day = !g.loot && shuffled(calendarDays()).find((d) => {
+        if (g.notes.filter((n) => n.day === d).length >= 2) return false;
+        const trial = gooseEvent(idea);
+        const fits = addNote(d, trial);
+        trial.remove();
+        return fits;
+      });
+      if (!day) return actions.heist(gen);
+      const r = day.getBoundingClientRect();
+      const items = day.querySelectorAll(".cal-event, .cal-empty");
+      const last = items.length ? items[items.length - 1].getBoundingClientRect().bottom : r.top;
+      // Stand beside the free space, so the new event isn't hidden behind it
+      await walkTo(r.left + r.width * 0.75, last + gh() * 1.1, gen);
+      for (let i = 0; i < 3; i++) {
+        setPose("pecking"); await wait(220, gen);
+        setPose(); await wait(220, gen);
+      }
+      const note = { day, el: gooseEvent(idea) };
+      if (addNote(day, note.el)) {
+        g.notes.push(note);
+        setTimeout(() => removeNote(note), GOOSE_EVENT_MINUTES * MIN);
+      }
+      // Step back to admire it
+      await walkTo(feet()[0], r.bottom + gh() * 1.1, gen);
+      setPose("looking");
       honkBubble();
       await wait(1500, gen);
     },
