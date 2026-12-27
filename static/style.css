@@ -171,6 +171,41 @@ html, body {
   #widget-orion.expanded .orion-dome { width: 38vmin; height: 38vmin; flex: none; }
 }
 
+/* ---------- Calendar (today left of the time, tomorrow right) ---------- */
+/* static/widgets/calendar.js puts the clock and the two panels in .cal-row */
+.cal-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4vmin;
+}
+.cal-panel { height: 41vmin; display: flex; flex-direction: column; min-width: 0; }
+.cal-heading { font-size: 4vmin; color: var(--accent); margin-bottom: 1.2vmin; }
+.cal-list { flex: 1; min-height: 0; overflow: hidden; }
+.cal-event { border-left: 0.5vmin solid #2a3244; padding-left: 1.6vmin; margin-bottom: 1vmin; }
+.cal-event.all-day { border-left-color: var(--accent); }
+.cal-event.now { border-left-color: var(--hi); }    /* happening now */
+.cal-when  { font-size: 2.8vmin; line-height: 1.15; color: var(--muted); }
+.cal-title { font-size: 3.7vmin; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-more  { font-size: 3vmin; line-height: 1.2; color: var(--muted); }
+.cal-empty { font-size: 3.6vmin; color: var(--muted); }
+#widget-calendar.stale ~ #calendar-tomorrow { opacity: 0.5; }
+
+/* Make room: a smaller clock, and Orion moves down beside the weather */
+.has-calendar .clock-time { font-size: 21vmin; white-space: nowrap; }
+.has-calendar .clock-suffix { font-size: 5vmin; margin-left: 1.2vmin; }
+.has-calendar .clock-date { font-size: 4.6vmin; }
+.has-calendar #widget-orion:not(.expanded) { top: 44vmin; }
+
+@media (orientation: portrait) {
+  /* Clock on top, the two days side by side under it */
+  .cal-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cal-row #widget-clock { grid-column: 1 / -1; grid-row: 1; }
+  .cal-row #widget-clock { padding-right: 20vmin; }   /* Orion is in the corner */
+  .has-calendar .clock-time { font-size: 19vmin; }
+  .has-calendar #widget-orion:not(.expanded) { top: 3vmin; }
+}
+
 /* ---------- Screen sleep ---------- */
 /* Black cover while asleep. On the Pi the backlight is off too; on a laptop
    or HDMI screen this cover is all you'll see. */

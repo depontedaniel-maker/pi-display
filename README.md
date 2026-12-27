@@ -85,6 +85,25 @@ view of what you'd see facing that direction. It closes after a minute or on
 another tap. It's calculated on the Pi from your `LATITUDE`/`LONGITUDE`, so it
 works offline. To hide it, remove `"orion"` from `WIDGETS`.
 
+## Google Calendar
+
+The **calendar** widget shows today's events left of the time and tomorrow's on
+the right. It checks for changes every 5 minutes.
+
+1. In Google Calendar on a computer, open **Settings**, pick your calendar on
+   the left, and copy **Secret address in iCal format** under **Integrate calendar**.
+2. On the Pi, run `nano ~/.pi-display-calendar`, paste the address on its own
+   line, then save with Ctrl+O, Enter, Ctrl+X. For more calendars, add one
+   address per line.
+3. Run `chmod 600 ~/.pi-display-calendar` so only your user can read it.
+
+**Don't put the address in this folder or in `config.py`.** Anyone who has it can
+read your calendar, and this folder goes to GitHub. If it ever gets out, use
+**Reset** next to the address in Google Calendar and paste in the new one.
+
+To hide the calendar, remove `"calendar"` from `WIDGETS`; the clock and Orion go
+back to their usual size and place.
+
 ## Adding a feature (a new widget)
 
 Say you want a "quote of the day" widget called `quote`.
